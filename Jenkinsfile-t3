@@ -1,0 +1,72 @@
+pipeline {
+    agent any
+    stages {
+        stage('Checkout') {
+            steps {
+                git branch: 'main', url: 'https://github.com/moreira-dev/6.1CDevSecOps.git'
+            }
+        }
+        stage('With Node.js container') {
+            agent {
+                docker {
+                    image 'node:26-alpine'
+                    reuseNode true
+                }
+            }
+            stages {
+                stage('Install Dependencies') {
+                    steps {
+                        sh 'npm install'
+                    }
+                }
+                stage('Run Tests') {
+                    steps {
+                        withCredentials([string(credentialsId: 'snyk-token', variable: 'SNYK_TOKEN')]) {
+                            sh 'npm test || true'
+                        }
+                    }
+                }
+                stage('Generate Coverage Report') {
+                    steps {
+                        sh 'npm run coverage || true'
+                    }
+                }
+                stage('NPM Audit (Security Scan)') {
+                    steps {
+                        sh 'npm audit || true'
+                    }
+                }
+            }
+        }
+        stage('SonarQube Scan') {
+            agent {
+                docker {
+                    image 'sonarsource/sonar-scanner-cli:latest'
+                    // Clear the image entrypoint so Jenkins can keep the container alive with `cat`,
+                    // and point the scanner cache to /tmp so Jenkins' non-root UID can write to it.
+                    // args '--entrypoint="" -e SONAR_USER_HOME=/tmp'
+                    reuseNode true
+                }
+            }
+            steps {
+                withCredentials([
+                    string(credentialsId: 'sonarqube-token', variable: 'SONAR_TOKEN'),
+                    string(credentialsId: 'sonarqube-org', variable: 'SONAR_ORG'),
+                    string(credentialsId: 'sonarqube-project-key', variable: 'SONAR_PROJECT_KEY')
+                ]) {
+                    sh '''
+                        sonar-scanner \
+                          -Dsonar.organization="$SONAR_ORG" \
+                          -Dsonar.projectKey="$SONAR_PROJECT_KEY" \
+                          -Dsonar.sources=. \
+                          -Dsonar.exclusions=node_modules/**,tests/** \
+                          -Dsonar.projectName="NodeJS Goof Vulnerable App" \
+                          -Dsonar.sourceEncoding=UTF-8 \
+                          -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
+
+                    '''
+                }
+            }
+        }
+    }
+}
